@@ -26,9 +26,15 @@ profile.cov
 go.work
 go.work.sum
 
+.DS_Store
+
+bin/
+dist/
+
 # env file
 .env
-
+.env.*
+!.env.example 
 # Editor/IDE
 # .idea/
 # .vscode/
