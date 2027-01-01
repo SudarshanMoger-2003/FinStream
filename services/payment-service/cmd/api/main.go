@@ -34,12 +34,12 @@ func main() {
 	paymentID := uuid.NewString()
 
 	paymentData := event.PaymentInitiatedData{
-		PaymentID:        paymentID,
-    	SenderWalletID:   "11111111-1111-4111-8111-111111111111",
-    	ReceiverWalletID: "22222222-2222-4222-8222-222222222222",
-    	Amount:           200000,
-    	Currency:         "INR",
-	}
+    PaymentID:        paymentID,
+    SenderWalletID:   "11111111-1111-4111-8111-111111111111",
+    ReceiverWalletID: "22222222-2222-4222-8222-222222222222",
+    Amount:           50000,
+    Currency:         "INR",
+}
 
 	data, err := json.Marshal(paymentData)
 	if err != nil {

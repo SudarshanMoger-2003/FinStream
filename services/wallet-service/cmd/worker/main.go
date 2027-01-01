@@ -50,7 +50,12 @@ func main() {
 	defer db.Close()
 
 	repo := repository.NewWalletRepository(db)
-	walletService := service.NewWalletService(repo)
+	queryRepo := repository.NewWalletQueryRepository(db)
+
+	walletService := service.NewWalletService(
+		repo,
+		queryRepo,
+	)
 
 	brokers := strings.Split(os.Getenv("KAFKA_BROKERS"), ",")
 	topic := os.Getenv("KAFKA_PAYMENT_TOPIC")
@@ -115,6 +120,15 @@ func main() {
 
 		if err != nil {
 			log.Println("Wallet reservation failed:", err)
+			continue
+		}
+
+		if err := walletService.CompleteTransfer(
+			ctx,
+			payment.PaymentID,
+			payment.ReceiverWalletID,
+		); err != nil {
+			log.Println("Failed to complete transfer:", err)
 			continue
 		}
 

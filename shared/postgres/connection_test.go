@@ -6,12 +6,18 @@ import (
 	"strconv"
 	"testing"
 	"time"
+
+	"github.com/joho/godotenv"
 )
 
 func TestPostgresConnection(t *testing.T) {
+	// The test runs from shared/postgres, so the root .env is two levels up.
+	// Ignore the error because CI or developers may provide environment variables directly.
+	_ = godotenv.Load("../../.env")
+
 	port, err := strconv.Atoi(os.Getenv("POSTGRES_PORT"))
 	if err != nil {
-		t.Fatal("Invalid POSTGRES_PORT")
+		t.Fatalf("Invalid POSTGRES_PORT: %v", err)
 	}
 
 	ctx, cancel := context.WithTimeout(
