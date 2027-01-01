@@ -1,4 +1,3 @@
-
 package main
 
 import (
@@ -7,35 +6,24 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/joho/godotenv"
 
+	"github.com/SudarshanMoger-2003/FinStream/services/wallet-service/internal/repository"
+	"github.com/SudarshanMoger-2003/FinStream/services/wallet-service/internal/service"
 	"github.com/SudarshanMoger-2003/FinStream/shared/event"
 	kafkaClient "github.com/SudarshanMoger-2003/FinStream/shared/kafka"
+	"github.com/SudarshanMoger-2003/FinStream/shared/postgres"
 )
 
 func main() {
 	if err := godotenv.Load(); err != nil {
 		log.Println("No .env found; using environment variables")
 	}
-
-	brokers := strings.Split(os.Getenv("KAFKA_BROKERS"), ",")
-	topic := os.Getenv("KAFKA_PAYMENT_TOPIC")
-
-	groupID := "wallet-service-group"
-
-	if brokers[0] == "" || topic == "" {
-		log.Fatal("Kafka configuration missing")
-	}
-
-	consumer := kafkaClient.NewConsumer(
-		brokers,
-		topic,
-		groupID,
-	)
-	defer consumer.Close()
 
 	ctx, stop := signal.NotifyContext(
 		context.Background(),
@@ -44,13 +32,45 @@ func main() {
 	)
 	defer stop()
 
+	port, err := strconv.Atoi(os.Getenv("POSTGRES_PORT"))
+	if err != nil {
+		log.Fatal("Invalid POSTGRES_PORT:", err)
+	}
+
+	db, err := postgres.NewConnection(ctx, postgres.Connection{
+		Host:     os.Getenv("POSTGRES_HOST"),
+		Port:     port,
+		Database: os.Getenv("WALLET_DB_NAME"),
+		User:     os.Getenv("WALLET_DB_USER"),
+		Password: os.Getenv("WALLET_DB_PASSWORD"),
+	})
+	if err != nil {
+		log.Fatal("PostgreSQL connection failed:", err)
+	}
+	defer db.Close()
+
+	repo := repository.NewWalletRepository(db)
+	walletService := service.NewWalletService(repo)
+
+	brokers := strings.Split(os.Getenv("KAFKA_BROKERS"), ",")
+	topic := os.Getenv("KAFKA_PAYMENT_TOPIC")
+
+	if len(brokers) == 0 || brokers[0] == "" || topic == "" {
+		log.Fatal("Kafka configuration missing")
+	}
+
+	consumer := kafkaClient.NewConsumer(
+		brokers,
+		topic,
+		"wallet-service-group",
+	)
+	defer consumer.Close()
+
 	log.Println("Wallet Service worker started")
 	log.Println("Listening to:", topic)
-	log.Println("Consumer group:", groupID)
 
 	for {
 		message, err := consumer.Read(ctx)
-
 		if err != nil {
 			if ctx.Err() != nil {
 				log.Println("Wallet worker shutting down")
@@ -58,6 +78,7 @@ func main() {
 			}
 
 			log.Println("Kafka read error:", err)
+			time.Sleep(time.Second)
 			continue
 		}
 
@@ -69,8 +90,6 @@ func main() {
 		}
 
 		if envelope.EventType != "payment.initiated" {
-			log.Println("Ignoring event:", envelope.EventType)
-
 			if err := consumer.Commit(ctx, message); err != nil {
 				log.Println("Offset commit failed:", err)
 			}
@@ -84,18 +103,28 @@ func main() {
 			continue
 		}
 
-		log.Println("===================================")
-		log.Println("PAYMENT EVENT RECEIVED")
-		log.Println("Event ID:", envelope.EventID)
-		log.Println("Payment ID:", payment.PaymentID)
-		log.Println("Sender:", payment.SenderWalletID)
-		log.Println("Receiver:", payment.ReceiverWalletID)
-		log.Println("Amount:", payment.Amount)
-		log.Println("Currency:", payment.Currency)
-		log.Println("===================================")
+		log.Println("Processing payment:", payment.PaymentID)
+
+		err = walletService.ReserveFunds(
+			ctx,
+			payment.PaymentID,
+			payment.SenderWalletID,
+			payment.Amount,
+			payment.Currency,
+		)
+
+		if err != nil {
+			log.Println("Wallet reservation failed:", err)
+			continue
+		}
 
 		if err := consumer.Commit(ctx, message); err != nil {
 			log.Println("Offset commit failed:", err)
+			continue
 		}
+
+		log.Println("WALLET FUNDS RESERVED SUCCESSFULLY")
+		log.Println("Payment ID:", payment.PaymentID)
+		log.Println("Amount:", payment.Amount)
 	}
 }

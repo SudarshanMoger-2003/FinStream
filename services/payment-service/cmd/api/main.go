@@ -35,10 +35,10 @@ func main() {
 
 	paymentData := event.PaymentInitiatedData{
 		PaymentID:        paymentID,
-		SenderWalletID:   "wallet-alice",
-		ReceiverWalletID: "wallet-bob",
-		Amount:           200000,
-		Currency:         "INR",
+    	SenderWalletID:   "11111111-1111-4111-8111-111111111111",
+    	ReceiverWalletID: "22222222-2222-4222-8222-222222222222",
+    	Amount:           200000,
+    	Currency:         "INR",
 	}
 
 	data, err := json.Marshal(paymentData)
