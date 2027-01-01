@@ -24,6 +24,7 @@ var ErrWalletAlreadyExists = errors.New(
 var ErrIdempotencyConflict = errors.New(
 	"idempotency key already used with different request",
 )
+var ErrInsufficientFunds = errors.New("insufficient funds")
 
 func NewWalletRepository(db *pgxpool.Pool) *WalletRepository {
 	return &WalletRepository{db: db}
@@ -117,7 +118,7 @@ func (r *WalletRepository) ReserveFunds(
 	}
 
 	if balance < amount {
-		return fmt.Errorf("insufficient funds")
+		return ErrInsufficientFunds
 	}
 
 	reservationID := uuid.New()
@@ -773,6 +774,75 @@ func (r *WalletRepository) CompleteTransfer(
 
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit transfer: %w", err)
+	}
+
+	return nil
+}
+
+func (r *WalletRepository) RecordPaymentFailed(
+	ctx context.Context,
+	paymentID string,
+	walletID string,
+	amount int64,
+	currency string,
+) error {
+	paymentUUID, err := uuid.Parse(paymentID)
+	if err != nil {
+		return fmt.Errorf("invalid payment ID: %w", err)
+	}
+
+	walletUUID, err := uuid.Parse(walletID)
+	if err != nil {
+		return fmt.Errorf("invalid wallet ID: %w", err)
+	}
+
+	currency = strings.ToUpper(strings.TrimSpace(currency))
+
+	eventID := uuid.NewSHA1(
+		uuid.NameSpaceURL,
+		[]byte("payment.failed:"+paymentUUID.String()),
+	)
+
+	eventData := event.PaymentFailedData{
+		PaymentID: paymentUUID.String(),
+		WalletID:  walletUUID.String(),
+		Amount:    amount,
+		Currency:  currency,
+		Reason:    ErrInsufficientFunds.Error(),
+	}
+
+	data, err := json.Marshal(eventData)
+	if err != nil {
+		return fmt.Errorf("marshal failure data: %w", err)
+	}
+
+	envelope := event.Envelope{
+		EventID:       eventID.String(),
+		EventType:     event.PaymentFailed,
+		EventVersion:  1,
+		OccurredAt:    time.Now().UTC(),
+		Producer:      "wallet-service",
+		CorrelationID: paymentUUID.String(),
+		AggregateID:   walletUUID.String(),
+		Data:          data,
+	}
+
+	payload, err := json.Marshal(envelope)
+	if err != nil {
+		return fmt.Errorf("marshal failure event: %w", err)
+	}
+
+	_, err = r.db.Exec(ctx, `
+        INSERT INTO outbox_events (
+            id, aggregate_id, event_type,
+            event_version, payload, status
+        )
+        VALUES ($1, $2, $3, 1, $4, 'PENDING')
+        ON CONFLICT (id) DO NOTHING
+    `, eventID, walletUUID, event.PaymentFailed, payload)
+
+	if err != nil {
+		return fmt.Errorf("insert payment failure event: %w", err)
 	}
 
 	return nil
