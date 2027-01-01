@@ -111,3 +111,19 @@ func (s *WalletService) CompleteTransfer(
 		receiverWalletID,
 	)
 }
+
+func (s *WalletService) RecordPaymentFailed(
+	ctx context.Context,
+	paymentID string,
+	walletID string,
+	amount int64,
+	currency string,
+) error {
+	return s.repository.RecordPaymentFailed(
+		ctx,
+		paymentID,
+		walletID,
+		amount,
+		currency,
+	)
+}

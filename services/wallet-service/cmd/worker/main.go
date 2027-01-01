@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"github.com/joho/godotenv"
 	"log"
 	"os"
 	"os/signal"
@@ -10,8 +12,6 @@ import (
 	"strings"
 	"syscall"
 	"time"
-
-	"github.com/joho/godotenv"
 
 	"github.com/SudarshanMoger-2003/FinStream/services/wallet-service/internal/repository"
 	"github.com/SudarshanMoger-2003/FinStream/services/wallet-service/internal/service"
@@ -119,7 +119,30 @@ func main() {
 		)
 
 		if err != nil {
-			log.Println("Wallet reservation failed:", err)
+			if errors.Is(err, repository.ErrInsufficientFunds) {
+				log.Println("Payment rejected: insufficient funds:", payment.PaymentID)
+
+				if failureErr := walletService.RecordPaymentFailed(
+					ctx,
+					payment.PaymentID,
+					payment.SenderWalletID,
+					payment.Amount,
+					payment.Currency,
+				); failureErr != nil {
+					log.Println("Failed to record payment failure:", failureErr)
+					continue
+				}
+
+				if commitErr := consumer.Commit(ctx, message); commitErr != nil {
+					log.Println("Failed to commit rejected payment:", commitErr)
+					continue
+				}
+
+				log.Println("PAYMENT FAILED - INSUFFICIENT FUNDS:", payment.PaymentID)
+				continue
+			}
+
+			log.Println("Wallet reservation failed; message will be retried:", err)
 			continue
 		}
 
